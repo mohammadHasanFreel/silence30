@@ -9,6 +9,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import kotlinx.coroutines.*
@@ -21,8 +22,9 @@ class SilenceMonitorService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val sampleRate = 16000
-    private val silenceThreshold = 500.0   // آستانه RMS، در محیط ساکت قابل تنظیم است
-    private val silenceDurationMs = 30_000L // 30 ثانیه
+    private val silenceThreshold = 500.0   // آستانه RMS
+    private var silenceDurationMs = 30_000L // مقدار پیش‌فرض
+    private var ringtoneUri: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -31,6 +33,9 @@ class SilenceMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        silenceDurationMs = intent?.getLongExtra("silence_duration_ms", 30_000L) ?: 30_000L
+        ringtoneUri = intent?.getStringExtra("ringtone_uri")
+        
         startMonitoring()
         return START_STICKY
     }
@@ -63,6 +68,7 @@ class SilenceMonitorService : Service() {
         monitorJob = serviceScope.launch {
             val buffer = ShortArray(bufferSize / 2)
             var silentSince: Long? = null
+            var lastBroadcastSecond = -1
 
             while (isActive) {
                 val read = audioRecord?.read(buffer, 0, buffer.size) ?: break
@@ -77,20 +83,47 @@ class SilenceMonitorService : Service() {
                 if (rms < silenceThreshold) {
                     if (silentSince == null) {
                         silentSince = System.currentTimeMillis()
-                    } else if (System.currentTimeMillis() - silentSince!! >= silenceDurationMs) {
-                        playSystemDing()
-                        silentSince = null
+                    } else {
+                        val elapsed = System.currentTimeMillis() - silentSince!!
+                        val remaining = silenceDurationMs - elapsed
+                        
+                        // محاسبه ثانیه‌های باقی‌مانده برای ارسال به UI
+                        val remainingSeconds = (remaining / 1000).toInt().coerceAtLeast(0)
+                        
+                        if (remainingSeconds != lastBroadcastSecond && remainingSeconds >= 0) {
+                            lastBroadcastSecond = remainingSeconds
+                            sendCountdownBroadcast(remainingSeconds)
+                        }
+
+                        if (elapsed >= silenceDurationMs) {
+                            playDing()
+                            silentSince = null // بازنشانی
+                            lastBroadcastSecond = -1
+                            sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
+                        }
                     }
                 } else {
-                    silentSince = null
+                    if (silentSince != null) {
+                        silentSince = null
+                        lastBroadcastSecond = -1
+                        sendCountdownBroadcast((silenceDurationMs / 1000).toInt()) // بازگشت به عدد اولیه
+                    }
                 }
             }
         }
     }
 
-    private fun playSystemDing() {
+    private fun sendCountdownBroadcast(secondsLeft: Int) {
+        val intent = Intent("COUNTDOWN_UPDATE").apply {
+            putExtra("seconds_left", secondsLeft)
+            setPackage(packageName)
+        }
+        sendBroadcast(intent)
+    }
+
+    private fun playDing() {
         try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val uri = if (ringtoneUri != null) Uri.parse(ringtoneUri) else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val ringtone = RingtoneManager.getRingtone(applicationContext, uri)
             ringtone.play()
         } catch (e: Exception) {
