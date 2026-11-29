@@ -12,9 +12,12 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          
+
+      # مرحله کلیدی: نصب و استفاده از نسخه Gradle مشخص
       - name: Setup Gradle
-        uses: gradle/gradle-build-action@v3
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.2'  # این نسخه با AGP 8.2.0 سازگار است
 
       - name: Build Debug APK
         run: gradle assembleDebug
