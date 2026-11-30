@@ -17,24 +17,26 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.cardview.widget.CardView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var cardCountdown: CardView
     private lateinit var tvCountdown: TextView
     private lateinit var tvTimeSetting: TextView
     private lateinit var tvSensitivitySetting: TextView
+    private lateinit var tvStatusHint: TextView
     private lateinit var seekBarTime: SeekBar
     private lateinit var seekBarSensitivity: SeekBar
     private lateinit var cbVibrate: CheckBox
-    private lateinit var btnStart: Button
-    private lateinit var btnStop: Button
     private lateinit var btnSelectSound: Button
 
     private var selectedRingtoneUri: String? = null
     private var silenceDurationSeconds = 30
     private var sensitivityThreshold = 500.0
+    private var isRunning = false
 
     private lateinit var sharedPrefs: SharedPreferences
 
@@ -48,7 +50,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val secondsLeft = intent?.getIntExtra("seconds_left", 0) ?: 0
             if (secondsLeft == 0) {
-                tvCountdown.text = "-" // نشان دادن حالت انتظار
+                tvCountdown.text = "-"
                 tvCountdown.setTextColor(ContextCompat.getColor(this@MainActivity, android.R.color.darker_gray))
             } else {
                 tvCountdown.text = secondsLeft.toString()
@@ -66,7 +68,7 @@ class MainActivity : AppCompatActivity() {
             val uri: Uri? = result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
             if (uri != null) {
                 selectedRingtoneUri = uri.toString()
-                saveSettings() // ذخیره صدا
+                saveSettings()
                 Toast.makeText(this, "صدا انتخاب شد", Toast.LENGTH_SHORT).show()
             } else {
                 selectedRingtoneUri = null
@@ -81,36 +83,33 @@ class MainActivity : AppCompatActivity() {
 
         sharedPrefs = getSharedPreferences("SilenceDingPrefs", Context.MODE_PRIVATE)
 
+        cardCountdown = findViewById(R.id.cardCountdown)
         tvCountdown = findViewById(R.id.tvCountdown)
         tvTimeSetting = findViewById(R.id.tvTimeSetting)
         tvSensitivitySetting = findViewById(R.id.tvSensitivitySetting)
+        tvStatusHint = findViewById(R.id.tvStatusHint)
         seekBarTime = findViewById(R.id.seekBarTime)
         seekBarSensitivity = findViewById(R.id.seekBarSensitivity)
         cbVibrate = findViewById(R.id.cbVibrate)
-        btnStart = findViewById(R.id.btnStart)
-        btnStop = findViewById(R.id.btnStop)
         btnSelectSound = findViewById(R.id.btnSelectSound)
 
-        // بازیابی تنظیمات ذخیره شده
         loadSettings()
 
-        // تنظیم اسلایدر زمان (پله‌های 5 تایی)
-        seekBarTime.max = 11 // 11 پله (از 5 تا 60)
+        seekBarTime.max = 11
         seekBarTime.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 silenceDurationSeconds = (progress * 5) + 5
                 tvTimeSetting.text = "$silenceDurationSeconds ثانیه"
-                if (btnStart.visibility == Button.VISIBLE) {
+                if (!isRunning) {
                     tvCountdown.text = silenceDurationSeconds.toString()
                 }
-                saveSettings() // ذخیره زمان
+                saveSettings()
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // تنظیم اسلایدر حساسیت (پله‌های 50 تایی)
-        seekBarSensitivity.max = 20 // 20 پله (از 50 تا 1050)
+        seekBarSensitivity.max = 20
         seekBarSensitivity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 sensitivityThreshold = (progress * 50.0) + 50.0
@@ -121,28 +120,28 @@ class MainActivity : AppCompatActivity() {
                     else -> "کم حساس"
                 }
                 tvSensitivitySetting.text = "${sensitivityThreshold.toInt()} ($label)"
-                saveSettings() // ذخیره حساسیت
+                saveSettings()
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // ذخیره وضعیت لرزش
-        cbVibrate.setOnCheckedChangeListener { _, _ ->
-            saveSettings()
-        }
+        cbVibrate.setOnCheckedChangeListener { _, _ -> saveSettings() }
 
-        btnStart.setOnClickListener {
-            if (hasAllPermissions()) {
-                startMonitorService()
+        // تنظیم کلیک روی کارت شمارنده
+        cardCountdown.setOnClickListener {
+            if (isRunning) {
+                // توقف
+                stopMonitorService()
+                updateUiState(running = false)
             } else {
-                ActivityCompat.requestPermissions(this, requiredPermissions, 1001)
+                // شروع
+                if (hasAllPermissions()) {
+                    startMonitorService()
+                } else {
+                    ActivityCompat.requestPermissions(this, requiredPermissions, 1001)
+                }
             }
-        }
-
-        btnStop.setOnClickListener {
-            stopMonitorService()
-            setUiState(isRunning = false)
         }
 
         btnSelectSound.setOnClickListener {
@@ -155,6 +154,27 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             ringtonePickerLauncher.launch(intent)
+        }
+    }
+
+    private fun updateUiState(running: Boolean) {
+        isRunning = running
+        if (running) {
+            tvStatusHint.text = "برای توقف ضربه بزنید"
+            tvStatusHint.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+            btnSelectSound.isEnabled = false
+            seekBarTime.isEnabled = false
+            seekBarSensitivity.isEnabled = false
+            cbVibrate.isEnabled = false
+        } else {
+            tvStatusHint.text = "برای شروع ضربه بزنید"
+            tvStatusHint.setTextColor(ContextCompat.getColor(this, android.R.color.darker_gray))
+            btnSelectSound.isEnabled = true
+            seekBarTime.isEnabled = true
+            seekBarSensitivity.isEnabled = true
+            cbVibrate.isEnabled = true
+            tvCountdown.text = silenceDurationSeconds.toString()
+            tvCountdown.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
         }
     }
 
@@ -174,7 +194,6 @@ class MainActivity : AppCompatActivity() {
         val vibrate = sharedPrefs.getBoolean("should_vibrate", true)
         selectedRingtoneUri = sharedPrefs.getString("ringtone_uri", null)
 
-        // اعمال مقادیر به UI
         seekBarTime.progress = (silenceDurationSeconds - 5) / 5
         tvTimeSetting.text = "$silenceDurationSeconds ثانیه"
         tvCountdown.text = silenceDurationSeconds.toString()
@@ -189,25 +208,6 @@ class MainActivity : AppCompatActivity() {
         tvSensitivitySetting.text = "${sensitivityThreshold.toInt()} ($label)"
         
         cbVibrate.isChecked = vibrate
-    }
-
-    private fun setUiState(isRunning: Boolean) {
-        if (isRunning) {
-            btnStart.visibility = Button.GONE
-            btnStop.visibility = Button.VISIBLE
-            btnSelectSound.isEnabled = false
-            seekBarTime.isEnabled = false
-            seekBarSensitivity.isEnabled = false
-            cbVibrate.isEnabled = false
-        } else {
-            btnStart.visibility = Button.VISIBLE
-            btnStop.visibility = Button.GONE
-            btnSelectSound.isEnabled = true
-            seekBarTime.isEnabled = true
-            seekBarSensitivity.isEnabled = true
-            cbVibrate.isEnabled = true
-            tvCountdown.text = silenceDurationSeconds.toString()
-        }
     }
 
     override fun onResume() {
@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             startService(intent)
         }
-        setUiState(isRunning = true)
+        updateUiState(running = true)
     }
 
     private fun stopMonitorService() {
