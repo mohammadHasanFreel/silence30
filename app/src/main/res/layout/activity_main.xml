@@ -12,7 +12,6 @@
         android:padding="24dp"
         android:gravity="center_horizontal">
 
-        <!-- عنوان برنامه -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -22,45 +21,19 @@
             android:textColor="#333333"
             android:layout_marginTop="16dp"/>
 
-        <!-- دکمه شروع و توقف -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="16dp"
-            android:layout_marginBottom="24dp"
-            android:gravity="center">
-
-            <Button
-                android:id="@+id/btnStart"
-                android:layout_width="0dp"
-                android:layout_height="60dp"
-                android:layout_weight="1"
-                android:text="شروع نظارت"
-                android:textSize="18sp"
-                android:backgroundTint="#4CAF50"
-                android:layout_marginEnd="8dp"/>
-
-            <Button
-                android:id="@+id/btnStop"
-                android:layout_width="0dp"
-                android:layout_height="60dp"
-                android:layout_weight="1"
-                android:text="توقف"
-                android:textSize="18sp"
-                android:backgroundTint="#F44336"
-                android:layout_marginStart="8dp"
-                android:visibility="gone"/>
-        </LinearLayout>
-
-        <!-- کارت نمایش شمارنده -->
+        <!-- کارت شمارنده (حالا دکمه است) -->
         <androidx.cardview.widget.CardView
-            android:layout_width="200dp"
-            android:layout_height="200dp"
-            app:cardCornerRadius="100dp"
-            app:cardElevation="8dp"
+            android:id="@+id/cardCountdown"
+            android:layout_width="220dp"
+            android:layout_height="220dp"
+            app:cardCornerRadius="110dp"
+            app:cardElevation="12dp"
             app:cardBackgroundColor="#FFFFFF"
-            android:layout_marginBottom="32dp">
+            android:layout_marginTop="32dp"
+            android:layout_marginBottom="16dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?android:attr/selectableItemBackground">
 
             <RelativeLayout
                 android:layout_width="match_parent"
@@ -72,7 +45,7 @@
                     android:layout_height="wrap_content"
                     android:layout_centerInParent="true"
                     android:text="30"
-                    android:textSize="64sp"
+                    android:textSize="72sp"
                     android:textStyle="bold"
                     android:textColor="#4CAF50"/>
 
@@ -86,7 +59,17 @@
             </RelativeLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- بخش تنظیمات (منتقل شده به پایین) -->
+        <!-- متن راهنما زیر شمارنده -->
+        <TextView
+            android:id="@+id/tvStatusHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="برای شروع ضربه بزنید"
+            android:textSize="16sp"
+            android:textColor="#666666"
+            android:layout_marginBottom="32dp"/>
+
+        <!-- بخش تنظیمات -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
