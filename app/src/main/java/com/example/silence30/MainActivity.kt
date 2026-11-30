@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -21,20 +22,24 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvCountdown: TextView
     private lateinit var tvTimeSetting: TextView
+    private lateinit var tvSensitivitySetting: TextView
     private lateinit var seekBarTime: SeekBar
+    private lateinit var seekBarSensitivity: SeekBar
+    private lateinit var cbVibrate: CheckBox
     private lateinit var btnStart: Button
     private lateinit var btnStop: Button
     private lateinit var btnSelectSound: Button
 
     private var selectedRingtoneUri: String? = null
     private var silenceDurationSeconds = 30
+    private var sensitivityThreshold = 500.0
 
     private val requiredPermissions = arrayOf(
         Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.POST_NOTIFICATIONS
+        Manifest.permission.POST_NOTIFICATIONS,
+        Manifest.permission.VIBRATE
     )
 
-    // برای دریافت نتیجه از سرویس (شمارنده معکوس)
     private val updateCountdownReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val secondsLeft = intent?.getIntExtra("seconds_left", 0) ?: 0
@@ -47,7 +52,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // برای انتخاب فایل صوتی
     private val ringtonePickerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val uri: Uri? = result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
@@ -56,7 +60,6 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "صدا انتخاب شد", Toast.LENGTH_SHORT).show()
             } else {
                 selectedRingtoneUri = null
-                Toast.makeText(this, "صدای پیش‌فرض استفاده می‌شود", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -67,15 +70,17 @@ class MainActivity : AppCompatActivity() {
 
         tvCountdown = findViewById(R.id.tvCountdown)
         tvTimeSetting = findViewById(R.id.tvTimeSetting)
+        tvSensitivitySetting = findViewById(R.id.tvSensitivitySetting)
         seekBarTime = findViewById(R.id.seekBarTime)
+        seekBarSensitivity = findViewById(R.id.seekBarSensitivity)
+        cbVibrate = findViewById(R.id.cbVibrate)
         btnStart = findViewById(R.id.btnStart)
         btnStop = findViewById(R.id.btnStop)
         btnSelectSound = findViewById(R.id.btnSelectSound)
 
-        // تنظیم اسلایدر زمان
         seekBarTime.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                silenceDurationSeconds = progress + 5 // حداقل ۵ ثانیه
+                silenceDurationSeconds = progress + 5
                 tvTimeSetting.text = "$silenceDurationSeconds ثانیه"
                 tvCountdown.text = silenceDurationSeconds.toString()
             }
@@ -83,7 +88,21 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // تنظیم دکمه شروع
+        seekBarSensitivity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                sensitivityThreshold = (progress + 50).toDouble() // حداقل 50، حداکثر 1050
+                val label = when {
+                    sensitivityThreshold < 200 -> "بسیار حساس"
+                    sensitivityThreshold < 500 -> "حساس"
+                    sensitivityThreshold < 800 -> "متوسط"
+                    else -> "کم حساس"
+                }
+                tvSensitivitySetting.text = "${sensitivityThreshold.toInt()} ($label)"
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
         btnStart.setOnClickListener {
             if (hasAllPermissions()) {
                 startMonitorService()
@@ -91,22 +110,24 @@ class MainActivity : AppCompatActivity() {
                 btnStop.visibility = Button.VISIBLE
                 btnSelectSound.isEnabled = false
                 seekBarTime.isEnabled = false
+                seekBarSensitivity.isEnabled = false
+                cbVibrate.isEnabled = false
             } else {
                 ActivityCompat.requestPermissions(this, requiredPermissions, 1001)
             }
         }
 
-        // تنظیم دکمه توقف
         btnStop.setOnClickListener {
             stopMonitorService()
             btnStart.visibility = Button.VISIBLE
             btnStop.visibility = Button.GONE
             btnSelectSound.isEnabled = true
             seekBarTime.isEnabled = true
+            seekBarSensitivity.isEnabled = true
+            cbVibrate.isEnabled = true
             tvCountdown.text = silenceDurationSeconds.toString()
         }
 
-        // تنظیم دکمه انتخاب صدا
         btnSelectSound.setOnClickListener {
             val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
                 putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
@@ -122,7 +143,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // ثبت گیرنده شمارنده معکوس
         val filter = android.content.IntentFilter("COUNTDOWN_UPDATE")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(updateCountdownReceiver, filter, RECEIVER_NOT_EXPORTED)
@@ -146,6 +166,8 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(this, SilenceMonitorService::class.java).apply {
             putExtra("silence_duration_ms", silenceDurationSeconds * 1000L)
             putExtra("ringtone_uri", selectedRingtoneUri)
+            putExtra("sensitivity_threshold", sensitivityThreshold)
+            putExtra("should_vibrate", cbVibrate.isChecked)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             ContextCompat.startForegroundService(this, intent)
@@ -159,18 +181,14 @@ class MainActivity : AppCompatActivity() {
         stopService(intent)
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1001 && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
             startMonitorService()
             btnStart.visibility = Button.GONE
             btnStop.visibility = Button.VISIBLE
         } else {
-            Toast.makeText(this, "برای کارکرد برنامه، دسترسی به میکروفون الزامی است", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "دسترسی‌ها الزامی هستند", Toast.LENGTH_LONG).show()
         }
     }
 }
