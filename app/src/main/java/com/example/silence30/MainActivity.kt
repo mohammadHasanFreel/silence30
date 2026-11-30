@@ -2,7 +2,9 @@ package com.example.silenceding
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
@@ -34,6 +36,8 @@ class MainActivity : AppCompatActivity() {
     private var silenceDurationSeconds = 30
     private var sensitivityThreshold = 500.0
 
+    private lateinit var sharedPrefs: SharedPreferences
+
     private val requiredPermissions = arrayOf(
         Manifest.permission.RECORD_AUDIO,
         Manifest.permission.POST_NOTIFICATIONS,
@@ -43,11 +47,16 @@ class MainActivity : AppCompatActivity() {
     private val updateCountdownReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val secondsLeft = intent?.getIntExtra("seconds_left", 0) ?: 0
-            tvCountdown.text = secondsLeft.toString()
-            if (secondsLeft <= 5) {
-                tvCountdown.setTextColor(ContextCompat.getColor(this@MainActivity, android.R.color.holo_red_dark))
+            if (secondsLeft == 0) {
+                tvCountdown.text = "-" // نشان دادن حالت انتظار
+                tvCountdown.setTextColor(ContextCompat.getColor(this@MainActivity, android.R.color.darker_gray))
             } else {
-                tvCountdown.setTextColor(ContextCompat.getColor(this@MainActivity, android.R.color.holo_green_dark))
+                tvCountdown.text = secondsLeft.toString()
+                if (secondsLeft <= 5) {
+                    tvCountdown.setTextColor(ContextCompat.getColor(this@MainActivity, android.R.color.holo_red_dark))
+                } else {
+                    tvCountdown.setTextColor(ContextCompat.getColor(this@MainActivity, android.R.color.holo_green_dark))
+                }
             }
         }
     }
@@ -57,9 +66,11 @@ class MainActivity : AppCompatActivity() {
             val uri: Uri? = result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
             if (uri != null) {
                 selectedRingtoneUri = uri.toString()
+                saveSettings() // ذخیره صدا
                 Toast.makeText(this, "صدا انتخاب شد", Toast.LENGTH_SHORT).show()
             } else {
                 selectedRingtoneUri = null
+                saveSettings()
             }
         }
     }
@@ -67,6 +78,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        sharedPrefs = getSharedPreferences("SilenceDingPrefs", Context.MODE_PRIVATE)
 
         tvCountdown = findViewById(R.id.tvCountdown)
         tvTimeSetting = findViewById(R.id.tvTimeSetting)
@@ -78,14 +91,19 @@ class MainActivity : AppCompatActivity() {
         btnStop = findViewById(R.id.btnStop)
         btnSelectSound = findViewById(R.id.btnSelectSound)
 
+        // بازیابی تنظیمات ذخیره شده
+        loadSettings()
+
         // تنظیم اسلایدر زمان (پله‌های 5 تایی)
         seekBarTime.max = 11 // 11 پله (از 5 تا 60)
-        seekBarTime.progress = 5 // شروع از 30 ثانیه
         seekBarTime.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 silenceDurationSeconds = (progress * 5) + 5
                 tvTimeSetting.text = "$silenceDurationSeconds ثانیه"
-                tvCountdown.text = silenceDurationSeconds.toString()
+                if (btnStart.visibility == Button.VISIBLE) {
+                    tvCountdown.text = silenceDurationSeconds.toString()
+                }
+                saveSettings() // ذخیره زمان
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -93,7 +111,6 @@ class MainActivity : AppCompatActivity() {
 
         // تنظیم اسلایدر حساسیت (پله‌های 50 تایی)
         seekBarSensitivity.max = 20 // 20 پله (از 50 تا 1050)
-        seekBarSensitivity.progress = 9 // شروع از 500
         seekBarSensitivity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 sensitivityThreshold = (progress * 50.0) + 50.0
@@ -104,10 +121,16 @@ class MainActivity : AppCompatActivity() {
                     else -> "کم حساس"
                 }
                 tvSensitivitySetting.text = "${sensitivityThreshold.toInt()} ($label)"
+                saveSettings() // ذخیره حساسیت
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
+
+        // ذخیره وضعیت لرزش
+        cbVibrate.setOnCheckedChangeListener { _, _ ->
+            saveSettings()
+        }
 
         btnStart.setOnClickListener {
             if (hasAllPermissions()) {
@@ -133,6 +156,39 @@ class MainActivity : AppCompatActivity() {
             }
             ringtonePickerLauncher.launch(intent)
         }
+    }
+
+    private fun saveSettings() {
+        sharedPrefs.edit().apply {
+            putInt("silence_duration", silenceDurationSeconds)
+            putFloat("sensitivity", sensitivityThreshold.toFloat())
+            putBoolean("should_vibrate", cbVibrate.isChecked)
+            putString("ringtone_uri", selectedRingtoneUri)
+            apply()
+        }
+    }
+
+    private fun loadSettings() {
+        silenceDurationSeconds = sharedPrefs.getInt("silence_duration", 30)
+        sensitivityThreshold = sharedPrefs.getFloat("sensitivity", 500f).toDouble()
+        val vibrate = sharedPrefs.getBoolean("should_vibrate", true)
+        selectedRingtoneUri = sharedPrefs.getString("ringtone_uri", null)
+
+        // اعمال مقادیر به UI
+        seekBarTime.progress = (silenceDurationSeconds - 5) / 5
+        tvTimeSetting.text = "$silenceDurationSeconds ثانیه"
+        tvCountdown.text = silenceDurationSeconds.toString()
+
+        seekBarSensitivity.progress = ((sensitivityThreshold - 50) / 50).toInt()
+        val label = when {
+            sensitivityThreshold < 200 -> "بسیار حساس"
+            sensitivityThreshold < 500 -> "حساس"
+            sensitivityThreshold < 800 -> "متوسط"
+            else -> "کم حساس"
+        }
+        tvSensitivitySetting.text = "${sensitivityThreshold.toInt()} ($label)"
+        
+        cbVibrate.isChecked = vibrate
     }
 
     private fun setUiState(isRunning: Boolean) {
@@ -198,7 +254,6 @@ class MainActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1001) {
-            // اگر مجوز میکروفون داده شده باشد، سرویس را اجرا کن
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 startMonitorService()
             } else {
