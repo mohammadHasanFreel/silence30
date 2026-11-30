@@ -27,7 +27,7 @@
             android:text="هشدار سکوت با تایمر"
             android:textSize="16sp"
             android:textColor="#666666"
-            android:layout_marginBottom="32dp"/>
+            android:layout_marginBottom="24dp"/>
 
         <!-- کارت نمایش شمارنده -->
         <androidx.cardview.widget.CardView
@@ -36,7 +36,7 @@
             app:cardCornerRadius="100dp"
             app:cardElevation="8dp"
             app:cardBackgroundColor="#FFFFFF"
-            android:layout_marginBottom="32dp">
+            android:layout_marginBottom="24dp">
 
             <RelativeLayout
                 android:layout_width="match_parent"
@@ -69,7 +69,7 @@
             android:orientation="vertical"
             android:background="#FFFFFF"
             android:padding="16dp"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="12dp"
             android:elevation="2dp">
 
             <TextView
@@ -95,6 +95,50 @@
                 android:layout_gravity="end"
                 android:textColor="#4CAF50"/>
         </LinearLayout>
+
+        <!-- تنظیمات حساسیت میکروفون -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#FFFFFF"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp"
+            android:elevation="2dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="حساسیت میکروفون (عدد کمتر = حساسیت بیشتر):"
+                android:textColor="#333333"/>
+
+            <SeekBar
+                android:id="@+id/seekBarSensitivity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="1000"
+                android:progress="500"
+                android:layout_marginTop="8dp"/>
+
+            <TextView
+                android:id="@+id/tvSensitivitySetting"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="۵۰۰ (متوسط)"
+                android:textStyle="bold"
+                android:layout_gravity="end"
+                android:textColor="#4CAF50"/>
+        </LinearLayout>
+
+        <!-- گزینه لرزش -->
+        <CheckBox
+            android:id="@+id/cbVibrate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="لرزش در زمان دینگ"
+            android:checked="true"
+            android:layout_marginBottom="12dp"
+            android:textColor="#333333"/>
 
         <!-- انتخاب صدا -->
         <Button
