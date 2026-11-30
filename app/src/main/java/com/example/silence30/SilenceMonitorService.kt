@@ -32,7 +32,6 @@ class SilenceMonitorService : Service() {
     private var shouldVibrate = true
     
     private var isCooldown = false
-    private var waitingForSound = true
 
     override fun onCreate() {
         super.onCreate()
@@ -46,6 +45,7 @@ class SilenceMonitorService : Service() {
         silenceThreshold = intent?.getDoubleExtra("sensitivity_threshold", 500.0) ?: 500.0
         shouldVibrate = intent?.getBooleanExtra("should_vibrate", true) ?: true
         
+        // شروع نظارت از همان لحظه اول
         startMonitoring()
         return START_STICKY
     }
@@ -69,12 +69,13 @@ class SilenceMonitorService : Service() {
 
         monitorJob = serviceScope.launch {
             val buffer = ShortArray(bufferSize / 2)
-            var silentSince: Long? = null
+            var silentSince: Long = System.currentTimeMillis() // از همین حالا شروع به شمارش می‌کنیم
             var lastBroadcastSecond = -1
 
             while (isActive) {
+                // اگر در زمان استراحت (۱۰ ثانیه بعد از دینگ) هستیم، کاری نکن
                 if (isCooldown) {
-                    delay(1000)
+                    delay(200) 
                     continue
                 }
 
@@ -87,34 +88,31 @@ class SilenceMonitorService : Service() {
                 }
                 val rms = sqrt(sum / read)
 
+                // آیا صدا شنیده شد؟ (RMS بالاتر از آستانه)
                 if (rms >= silenceThreshold) {
-                    waitingForSound = false
-                    silentSince = null
+                    // صدا آمد! تایمر ریست می‌شود
+                    silentSince = System.currentTimeMillis()
                     if (lastBroadcastSecond != -1) {
                         lastBroadcastSecond = -1
                         sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
                     }
                 } else {
-                    if (waitingForSound) {
-                        continue
+                    // صدا نیست (سکوت است)
+                    val elapsed = System.currentTimeMillis() - silentSince
+                    val remaining = silenceDurationMs - elapsed
+                    val remainingSeconds = (remaining / 1000).toInt().coerceAtLeast(0)
+                    
+                    if (remainingSeconds != lastBroadcastSecond && remainingSeconds >= 0) {
+                        lastBroadcastSecond = remainingSeconds
+                        sendCountdownBroadcast(remainingSeconds)
                     }
 
-                    if (silentSince == null) {
+                    // اگر زمان تمام شد
+                    if (elapsed >= silenceDurationMs) {
+                        triggerAlert()
+                        // بعد از دینگ، تایمر را ریست می‌کنیم تا دوباره از اول شروع شود
                         silentSince = System.currentTimeMillis()
-                    } else {
-                        val elapsed = System.currentTimeMillis() - silentSince!!
-                        val remaining = silenceDurationMs - elapsed
-                        val remainingSeconds = (remaining / 1000).toInt().coerceAtLeast(0)
-                        
-                        if (remainingSeconds != lastBroadcastSecond && remainingSeconds >= 0) {
-                            lastBroadcastSecond = remainingSeconds
-                            sendCountdownBroadcast(remainingSeconds)
-                        }
-
-                        if (elapsed >= silenceDurationMs) {
-                            triggerAlert()
-                            silentSince = null
-                        }
+                        lastBroadcastSecond = -1
                     }
                 }
             }
@@ -122,16 +120,21 @@ class SilenceMonitorService : Service() {
     }
 
     private fun triggerAlert() {
-        isCooldown = true
+        isCooldown = true // فعال کردن مکث ۱۰ ثانیه‌ای
         sendCountdownBroadcast(0)
         
-        if (shouldVibrate) vibrateDevice()
+        // 1. لرزش
+        if (shouldVibrate) {
+            vibrateDevice()
+        }
+        
+        // 2. پخش صدا
         playDing()
 
+        // 3. آزادسازی پس از ۱۰ ثانیه
         serviceScope.launch {
-            delay(10000)
+            delay(10000) // ۱۰ ثانیه صبر می‌کند
             isCooldown = false
-            waitingForSound = true
             sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
         }
     }
@@ -147,10 +150,10 @@ class SilenceMonitorService : Service() {
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
+                vibrator.vibrate(VibrationEffect.createOneShot(800, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(500)
+                vibrator.vibrate(800)
             }
         } catch (e: Exception) {
             e.printStackTrace()
