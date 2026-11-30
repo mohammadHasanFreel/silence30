@@ -32,6 +32,7 @@ class SilenceMonitorService : Service() {
     private var shouldVibrate = true
     
     private var isCooldown = false
+    private var waitingForSound = false // متغیری برای مدیریت حالت انتظار بعد از دینگ
 
     override fun onCreate() {
         super.onCreate()
@@ -45,7 +46,9 @@ class SilenceMonitorService : Service() {
         silenceThreshold = intent?.getDoubleExtra("sensitivity_threshold", 500.0) ?: 500.0
         shouldVibrate = intent?.getBooleanExtra("should_vibrate", true) ?: true
         
-        // شروع نظارت از همان لحظه اول
+        // در شروع اولیه، منتظر صدا نمی‌مانیم
+        waitingForSound = false 
+        
         startMonitoring()
         return START_STICKY
     }
@@ -69,11 +72,12 @@ class SilenceMonitorService : Service() {
 
         monitorJob = serviceScope.launch {
             val buffer = ShortArray(bufferSize / 2)
-            var silentSince: Long = System.currentTimeMillis() // از همین حالا شروع به شمارش می‌کنیم
+            
+            // زمان شروع تایمر سکوت (در ابتدا از همین لحظه شروع می‌شود)
+            var silentSince: Long = System.currentTimeMillis() 
             var lastBroadcastSecond = -1
 
             while (isActive) {
-                // اگر در زمان استراحت (۱۰ ثانیه بعد از دینگ) هستیم، کاری نکن
                 if (isCooldown) {
                     delay(200) 
                     continue
@@ -88,16 +92,28 @@ class SilenceMonitorService : Service() {
                 }
                 val rms = sqrt(sum / read)
 
-                // آیا صدا شنیده شد؟ (RMS بالاتر از آستانه)
                 if (rms >= silenceThreshold) {
-                    // صدا آمد! تایمر ریست می‌شود
-                    silentSince = System.currentTimeMillis()
+                    // 1. صدا شنیده شد
+                    if (waitingForSound) {
+                        // اگر منتظر صدا بودیم، حالا تایمر را استارت بزن
+                        waitingForSound = false
+                        silentSince = System.currentTimeMillis()
+                    } else {
+                        // اگر تایمر در حال کار بود، با شنیدن صدا آن را ریست کن
+                        silentSince = System.currentTimeMillis()
+                    }
+                    
                     if (lastBroadcastSecond != -1) {
                         lastBroadcastSecond = -1
                         sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
                     }
                 } else {
-                    // صدا نیست (سکوت است)
+                    // 2. سکوت است
+                    if (waitingForSound) {
+                        // اگر منتظر صدا هستیم، اصلاً تایمر را جلو نبر
+                        continue
+                    }
+
                     val elapsed = System.currentTimeMillis() - silentSince
                     val remaining = silenceDurationMs - elapsed
                     val remainingSeconds = (remaining / 1000).toInt().coerceAtLeast(0)
@@ -107,11 +123,12 @@ class SilenceMonitorService : Service() {
                         sendCountdownBroadcast(remainingSeconds)
                     }
 
-                    // اگر زمان تمام شد
+                    // 3. اگر زمان تمام شد
                     if (elapsed >= silenceDurationMs) {
                         triggerAlert()
-                        // بعد از دینگ، تایمر را ریست می‌کنیم تا دوباره از اول شروع شود
-                        silentSince = System.currentTimeMillis()
+                        
+                        // تایمر را ریست می‌کنیم اما چون منتظر صدا هستیم، فعلاً شمارش نمی‌شود
+                        silentSince = System.currentTimeMillis() 
                         lastBroadcastSecond = -1
                     }
                 }
@@ -120,22 +137,22 @@ class SilenceMonitorService : Service() {
     }
 
     private fun triggerAlert() {
-        isCooldown = true // فعال کردن مکث ۱۰ ثانیه‌ای
+        isCooldown = true 
         sendCountdownBroadcast(0)
         
-        // 1. لرزش
         if (shouldVibrate) {
             vibrateDevice()
         }
         
-        // 2. پخش صدا
         playDing()
 
-        // 3. آزادسازی پس از ۱۰ ثانیه
         serviceScope.launch {
-            delay(10000) // ۱۰ ثانیه صبر می‌کند
+            delay(10000) // ۱۰ ثانیه استراحت
             isCooldown = false
-            sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
+            waitingForSound = true // بعد از استراحت، منتظر شنیدن صدا می‌شویم
+            
+            // نمایش وضعیت انتظار در UI (عدد را روی 0 یا متن نگه می‌داریم)
+            sendCountdownBroadcast(0) 
         }
     }
 
@@ -149,11 +166,13 @@ class SilenceMonitorService : Service() {
                 getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(800, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(800)
+            if (vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(1000, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(1000)
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -166,34 +185,21 @@ class SilenceMonitorService : Service() {
             
             val mediaPlayer = android.media.MediaPlayer().apply {
                 setDataSource(applicationContext, uri)
-                
-                // تنظیم جریان صوتی روی MUSIC (موسیقی)
-                // این کار باعث می‌شود حتی وقتی گوشی روی سایلنت (Silent) است، صدا پخش شود
                 setAudioAttributes(
                     android.media.AudioAttributes.Builder()
                         .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                
                 prepare()
                 start()
-                
-                // آزادسازی حافظه پس از پایان صدا
                 setOnCompletionListener { it.release() }
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            // اگر فایل انتخابی مشکل داشت، از صدای پیش‌فرض سیستم استفاده کن
-            try {
-                val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val ringtone = RingtoneManager.getRingtone(applicationContext, defaultUri)
-                ringtone.play()
-            } catch (ex: Exception) {
-                ex.printStackTrace()
-            }
         }
     }
+
     private fun sendCountdownBroadcast(secondsLeft: Int) {
         val intent = Intent("COUNTDOWN_UPDATE").apply {
             putExtra("seconds_left", secondsLeft)
