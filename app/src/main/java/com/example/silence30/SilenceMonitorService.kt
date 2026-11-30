@@ -31,8 +31,8 @@ class SilenceMonitorService : Service() {
     private var ringtoneUri: String? = null
     private var shouldVibrate = true
     
-    private var isCooldown = false // مکث ۱۰ ثانیه‌ای بعد از دینگ
-    private var waitingForSound = true // منتظر شنیدن اولین صدا پس از شروع/دینگ
+    private var isCooldown = false
+    private var waitingForSound = true
 
     override fun onCreate() {
         super.onCreate()
@@ -73,7 +73,6 @@ class SilenceMonitorService : Service() {
             var lastBroadcastSecond = -1
 
             while (isActive) {
-                // اگر در زمان استراحت (۱۰ ثانیه بعد از دینگ) هستیم، کاری نکن
                 if (isCooldown) {
                     delay(1000)
                     continue
@@ -88,9 +87,7 @@ class SilenceMonitorService : Service() {
                 }
                 val rms = sqrt(sum / read)
 
-                // آیا صدا شنیده شد؟ (RMS بالاتر از آستانه)
                 if (rms >= silenceThreshold) {
-                    // صدا آمد! تایمر ریست می‌شود و دیگر منتظر صدا نیستیم
                     waitingForSound = false
                     silentSince = null
                     if (lastBroadcastSecond != -1) {
@@ -98,13 +95,10 @@ class SilenceMonitorService : Service() {
                         sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
                     }
                 } else {
-                    // صدا نیست (سکوت است)
                     if (waitingForSound) {
-                        // اگر منتظر صدا هستیم، اصلاً تایمر را شروع نکن
                         continue
                     }
 
-                    // اگر منتظر صدا نیستیم، یعنی قبلاً صدا آمده و الان قطع شده. تایمر را شروع کن
                     if (silentSince == null) {
                         silentSince = System.currentTimeMillis()
                     } else {
@@ -128,16 +122,16 @@ class SilenceMonitorService : Service() {
     }
 
     private fun triggerAlert() {
-        isCooldown = true // فعال کردن مکث ۱۰ ثانیه‌ای
+        isCooldown = true
         sendCountdownBroadcast(0)
         
         if (shouldVibrate) vibrateDevice()
         playDing()
 
         serviceScope.launch {
-            delay(10000) // ۱۰ ثانیه صبر می‌کند تا صدای دینگ تمام شود
+            delay(10000)
             isCooldown = false
-            waitingForSound = true // دوباره منتظر یک صدای جدید می‌شویم
+            waitingForSound = true
             sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
         }
     }
