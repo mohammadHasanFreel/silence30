@@ -8,11 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -24,6 +27,7 @@ class SilenceMonitorService : Service() {
     private var audioRecord: AudioRecord? = null
     private var monitorJob: Job? = null
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var mediaPlayer: MediaPlayer? = null
 
     private val sampleRate = 16000
     private var silenceThreshold = 500.0
@@ -32,7 +36,7 @@ class SilenceMonitorService : Service() {
     private var shouldVibrate = true
     
     private var isCooldown = false
-    private var waitingForSound = false // متغیری برای مدیریت حالت انتظار بعد از دینگ
+    private var waitingForSound = false
 
     override fun onCreate() {
         super.onCreate()
@@ -46,9 +50,7 @@ class SilenceMonitorService : Service() {
         silenceThreshold = intent?.getDoubleExtra("sensitivity_threshold", 500.0) ?: 500.0
         shouldVibrate = intent?.getBooleanExtra("should_vibrate", true) ?: true
         
-        // در شروع اولیه، منتظر صدا نمی‌مانیم
         waitingForSound = false 
-        
         startMonitoring()
         return START_STICKY
     }
@@ -72,8 +74,6 @@ class SilenceMonitorService : Service() {
 
         monitorJob = serviceScope.launch {
             val buffer = ShortArray(bufferSize / 2)
-            
-            // زمان شروع تایمر سکوت (در ابتدا از همین لحظه شروع می‌شود)
             var silentSince: Long = System.currentTimeMillis() 
             var lastBroadcastSecond = -1
 
@@ -93,13 +93,10 @@ class SilenceMonitorService : Service() {
                 val rms = sqrt(sum / read)
 
                 if (rms >= silenceThreshold) {
-                    // 1. صدا شنیده شد
                     if (waitingForSound) {
-                        // اگر منتظر صدا بودیم، حالا تایمر را استارت بزن
                         waitingForSound = false
                         silentSince = System.currentTimeMillis()
                     } else {
-                        // اگر تایمر در حال کار بود، با شنیدن صدا آن را ریست کن
                         silentSince = System.currentTimeMillis()
                     }
                     
@@ -108,9 +105,7 @@ class SilenceMonitorService : Service() {
                         sendCountdownBroadcast((silenceDurationMs / 1000).toInt())
                     }
                 } else {
-                    // 2. سکوت است
                     if (waitingForSound) {
-                        // اگر منتظر صدا هستیم، اصلاً تایمر را جلو نبر
                         continue
                     }
 
@@ -123,11 +118,8 @@ class SilenceMonitorService : Service() {
                         sendCountdownBroadcast(remainingSeconds)
                     }
 
-                    // 3. اگر زمان تمام شد
                     if (elapsed >= silenceDurationMs) {
                         triggerAlert()
-                        
-                        // تایمر را ریست می‌کنیم اما چون منتظر صدا هستیم، فعلاً شمارش نمی‌شود
                         silentSince = System.currentTimeMillis() 
                         lastBroadcastSecond = -1
                     }
@@ -140,23 +132,37 @@ class SilenceMonitorService : Service() {
         isCooldown = true 
         sendCountdownBroadcast(0)
         
+        // ما باید منتظر بمانیم تا هم صدا و هم لرزش تمام شوند
+        var pendingActions = 0
+
+        // 1. آماده‌سازی لرزش
         if (shouldVibrate) {
-            vibrateDevice()
+            pendingActions++
+            vibrateDevice {
+                pendingActions--
+                if (pendingActions == 0) finishCooldown()
+            }
         }
         
-        playDing()
+        // 2. آماده‌سازی صدا
+        pendingActions++
+        playDing {
+            pendingActions--
+            if (pendingActions == 0) finishCooldown()
+        }
+    }
 
+    private fun finishCooldown() {
         serviceScope.launch {
-            delay(10000) // ۱۰ ثانیه استراحت
+            // یک مکث بسیار کوتاه (نیم ثانیه) برای اطمینان از اینکه سیستم صدا/لرزش را قطع کرده است
+            delay(500) 
             isCooldown = false
-            waitingForSound = true // بعد از استراحت، منتظر شنیدن صدا می‌شویم
-            
-            // نمایش وضعیت انتظار در UI (عدد را روی 0 یا متن نگه می‌داریم)
+            waitingForSound = true 
             sendCountdownBroadcast(0) 
         }
     }
 
-    private fun vibrateDevice() {
+    private fun vibrateDevice(onComplete: () -> Unit) {
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
@@ -167,23 +173,33 @@ class SilenceMonitorService : Service() {
             }
 
             if (vibrator.hasVibrator()) {
+                val vibrationDuration = 1000L // ۱ ثانیه لرزش
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(1000, VibrationEffect.DEFAULT_AMPLITUDE))
+                    vibrator.vibrate(VibrationEffect.createOneShot(vibrationDuration, VibrationEffect.DEFAULT_AMPLITUDE))
                 } else {
                     @Suppress("DEPRECATION")
-                    vibrator.vibrate(1000)
+                    vibrator.vibrate(vibrationDuration)
                 }
+                
+                // شبیه‌سازی پایان لرزش با یک تایمر (چون اندروید کال‌بک مستقیمی برای پایان لرزش ندارد)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    onComplete()
+                }, vibrationDuration)
+            } else {
+                onComplete() // اگر گوشی لرزش ندارد، بلافاصله اتمام را اعلام کن
             }
         } catch (e: Exception) {
             e.printStackTrace()
+            onComplete()
         }
     }
 
-    private fun playDing() {
+    private fun playDing(onComplete: () -> Unit) {
         try {
             val uri = if (ringtoneUri != null) Uri.parse(ringtoneUri) else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             
-            val mediaPlayer = android.media.MediaPlayer().apply {
+            mediaPlayer?.release()
+            mediaPlayer = MediaPlayer().apply {
                 setDataSource(applicationContext, uri)
                 setAudioAttributes(
                     android.media.AudioAttributes.Builder()
@@ -193,10 +209,16 @@ class SilenceMonitorService : Service() {
                 )
                 prepare()
                 start()
-                setOnCompletionListener { it.release() }
+                
+                // به محض اتمام پخش صدا، به برنامه خبر بده
+                setOnCompletionListener { 
+                    it.release() 
+                    onComplete()
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
+            onComplete() // در صورت خطا، بلافاصله اتمام را اعلام کن
         }
     }
 
@@ -232,6 +254,7 @@ class SilenceMonitorService : Service() {
 
     override fun onDestroy() {
         monitorJob?.cancel()
+        mediaPlayer?.release()
         audioRecord?.stop()
         audioRecord?.release()
         serviceScope.cancel()
