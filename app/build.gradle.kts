@@ -15,9 +15,23 @@ android {
         versionName = "1.0"
     }
 
+    // تعریف امضای دیجیتال ثابت برای دیباگ
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
+            // در صورت نیاز به انتشار، اینجا امضای ریلیز را تنظیم کنید
         }
     }
     compileOptions {
