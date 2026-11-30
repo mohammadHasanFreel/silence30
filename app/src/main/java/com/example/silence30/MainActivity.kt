@@ -78,9 +78,12 @@ class MainActivity : AppCompatActivity() {
         btnStop = findViewById(R.id.btnStop)
         btnSelectSound = findViewById(R.id.btnSelectSound)
 
+        // تنظیم اسلایدر زمان (پله‌های 5 تایی)
+        seekBarTime.max = 11 // 11 پله (از 5 تا 60)
+        seekBarTime.progress = 5 // شروع از 30 ثانیه
         seekBarTime.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                silenceDurationSeconds = progress + 5
+                silenceDurationSeconds = (progress * 5) + 5
                 tvTimeSetting.text = "$silenceDurationSeconds ثانیه"
                 tvCountdown.text = silenceDurationSeconds.toString()
             }
@@ -88,9 +91,12 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
+        // تنظیم اسلایدر حساسیت (پله‌های 50 تایی)
+        seekBarSensitivity.max = 20 // 20 پله (از 50 تا 1050)
+        seekBarSensitivity.progress = 9 // شروع از 500
         seekBarSensitivity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                sensitivityThreshold = (progress + 50).toDouble() // حداقل 50، حداکثر 1050
+                sensitivityThreshold = (progress * 50.0) + 50.0
                 val label = when {
                     sensitivityThreshold < 200 -> "بسیار حساس"
                     sensitivityThreshold < 500 -> "حساس"
@@ -106,12 +112,6 @@ class MainActivity : AppCompatActivity() {
         btnStart.setOnClickListener {
             if (hasAllPermissions()) {
                 startMonitorService()
-                btnStart.visibility = Button.GONE
-                btnStop.visibility = Button.VISIBLE
-                btnSelectSound.isEnabled = false
-                seekBarTime.isEnabled = false
-                seekBarSensitivity.isEnabled = false
-                cbVibrate.isEnabled = false
             } else {
                 ActivityCompat.requestPermissions(this, requiredPermissions, 1001)
             }
@@ -119,13 +119,7 @@ class MainActivity : AppCompatActivity() {
 
         btnStop.setOnClickListener {
             stopMonitorService()
-            btnStart.visibility = Button.VISIBLE
-            btnStop.visibility = Button.GONE
-            btnSelectSound.isEnabled = true
-            seekBarTime.isEnabled = true
-            seekBarSensitivity.isEnabled = true
-            cbVibrate.isEnabled = true
-            tvCountdown.text = silenceDurationSeconds.toString()
+            setUiState(isRunning = false)
         }
 
         btnSelectSound.setOnClickListener {
@@ -138,6 +132,25 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             ringtonePickerLauncher.launch(intent)
+        }
+    }
+
+    private fun setUiState(isRunning: Boolean) {
+        if (isRunning) {
+            btnStart.visibility = Button.GONE
+            btnStop.visibility = Button.VISIBLE
+            btnSelectSound.isEnabled = false
+            seekBarTime.isEnabled = false
+            seekBarSensitivity.isEnabled = false
+            cbVibrate.isEnabled = false
+        } else {
+            btnStart.visibility = Button.VISIBLE
+            btnStop.visibility = Button.GONE
+            btnSelectSound.isEnabled = true
+            seekBarTime.isEnabled = true
+            seekBarSensitivity.isEnabled = true
+            cbVibrate.isEnabled = true
+            tvCountdown.text = silenceDurationSeconds.toString()
         }
     }
 
@@ -174,6 +187,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             startService(intent)
         }
+        setUiState(isRunning = true)
     }
 
     private fun stopMonitorService() {
@@ -183,12 +197,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1001 && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            startMonitorService()
-            btnStart.visibility = Button.GONE
-            btnStop.visibility = Button.VISIBLE
-        } else {
-            Toast.makeText(this, "دسترسی‌ها الزامی هستند", Toast.LENGTH_LONG).show()
+        if (requestCode == 1001) {
+            // اگر مجوز میکروفون داده شده باشد، سرویس را اجرا کن
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startMonitorService()
+            } else {
+                Toast.makeText(this, "برای کارکرد برنامه، دسترسی به میکروفون الزامی است", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
