@@ -163,20 +163,37 @@ class SilenceMonitorService : Service() {
     private fun playDing() {
         try {
             val uri = if (ringtoneUri != null) Uri.parse(ringtoneUri) else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val ringtone = RingtoneManager.getRingtone(applicationContext, uri)
             
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ringtone.audioAttributes = android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
+            val mediaPlayer = android.media.MediaPlayer().apply {
+                setDataSource(applicationContext, uri)
+                
+                // تنظیم جریان صوتی روی MUSIC (موسیقی)
+                // این کار باعث می‌شود حتی وقتی گوشی روی سایلنت (Silent) است، صدا پخش شود
+                setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                
+                prepare()
+                start()
+                
+                // آزادسازی حافظه پس از پایان صدا
+                setOnCompletionListener { it.release() }
             }
-            ringtone.play()
         } catch (e: Exception) {
             e.printStackTrace()
+            // اگر فایل انتخابی مشکل داشت، از صدای پیش‌فرض سیستم استفاده کن
+            try {
+                val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val ringtone = RingtoneManager.getRingtone(applicationContext, defaultUri)
+                ringtone.play()
+            } catch (ex: Exception) {
+                ex.printStackTrace()
+            }
         }
     }
-
     private fun sendCountdownBroadcast(secondsLeft: Int) {
         val intent = Intent("COUNTDOWN_UPDATE").apply {
             putExtra("seconds_left", secondsLeft)
